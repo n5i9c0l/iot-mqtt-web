@@ -1,8 +1,6 @@
-import pool from "@/lib/db";
-
-export async function POST(request) {
+export async function POST(req) {
   try {
-    const body = await request.json();
+    const body = await req.json();
 
     const {
       pregunta,
@@ -17,42 +15,26 @@ export async function POST(request) {
       return Response.json(
         {
           ok: false,
-          respuesta: "Falta configurar GEMINI_API_KEY en el archivo .env.local.",
+          respuesta: "Error: no se encontró la variable GEMINI_API_KEY.",
         },
         { status: 500 }
       );
     }
 
-    const historialResult = await pool.query(
-      `
-      SELECT *
-      FROM sensor_readings
-      ORDER BY created_at DESC
-      LIMIT 10
-      `
-    );
-
-    const historial = historialResult.rows;
-
     const prompt = `
-Eres un asistente para un sistema IoT con ESP32, sensores, Mosquitto MQTT y PostgreSQL.
+Eres un asistente para un sistema IoT con ESP32.
 
 Datos actuales:
 - Temperatura promedio: ${temperatura ?? "sin dato"} °C
 - Temperatura DHT11: ${temperatura_dht ?? "sin dato"} °C
-- Temperatura digital: ${temperatura_digital ?? "sin dato"} °C
+- Temperatura digital DS1820: ${temperatura_digital ?? "sin dato"} °C
 - Luz: ${luz ?? "sin dato"}
 - Humedad: ${humedad ?? "sin dato"} %
 
-Últimas mediciones registradas en PostgreSQL:
-${JSON.stringify(historial, null, 2)}
-
 Pregunta del usuario:
-${pregunta || "Dame una recomendación general con los datos actuales."}
+${pregunta}
 
-Responde en español, claro y breve.
-No inventes mediciones.
-Da una recomendación práctica usando temperatura, luz y humedad.
+Responde de forma clara, breve y útil.
 `;
 
     const response = await fetch(
@@ -65,59 +47,47 @@ Da una recomendación práctica usando temperatura, luz y humedad.
         body: JSON.stringify({
           contents: [
             {
-              parts: [{ text: prompt }],
+              parts: [
+                {
+                  text: prompt,
+                },
+              ],
             },
           ],
         }),
       }
     );
 
-    const result = await response.json();
-
-    console.log("RESPUESTA COMPLETA DE GEMINI:");
-    console.log(JSON.stringify(result, null, 2));
-
     if (!response.ok) {
+      const errorText = await response.text();
+
       return Response.json(
         {
           ok: false,
-          respuesta:
-            result?.error?.message ||
-            "Gemini devolvió un error. Revisa la API key, cuota o modelo.",
+          respuesta: "Gemini respondió con error: " + errorText,
         },
         { status: response.status }
       );
     }
 
+    const data = await response.json();
+
     const respuesta =
-      result?.candidates?.[0]?.content?.parts
-        ?.map((part) => part.text)
-        .join("\n")
-        .trim();
-
-    if (!respuesta) {
-      const motivo =
-        result?.promptFeedback?.blockReason ||
-        result?.candidates?.[0]?.finishReason ||
-        "No se encontró texto en la respuesta.";
-
-      return Response.json({
-        ok: false,
-        respuesta: `Gemini respondió, pero no devolvió texto válido. Motivo: ${motivo}`,
-      });
-    }
+      data?.candidates?.[0]?.content?.parts?.[0]?.text ||
+      "Gemini no devolvió una respuesta válida.";
 
     return Response.json({
       ok: true,
       respuesta,
     });
   } catch (error) {
-    console.error("Error consultando Gemini:", error);
+    console.error("Error en API Gemini:", error);
 
     return Response.json(
       {
         ok: false,
-        respuesta: "Error interno consultando Gemini. Revisa la terminal de Next.js.",
+        respuesta:
+          "No se pudo conectar con Gemini. Revisa tu internet, API key o endpoint.",
       },
       { status: 500 }
     );
